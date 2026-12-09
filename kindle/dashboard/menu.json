@@ -1,0 +1,14 @@
+{
+	"items": [
+	{
+		"name": "Dashboard",
+		"priority": 0,
+		"items": [
+		{ "name": "Start dashboard", "priority": 1, "action": "./run.sh", "params": "start", "exitmenu": true },
+		{ "name": "Start dashboard (diario)", "priority": 1, "action": "./run.sh", "params": "nap-start", "exitmenu": true },
+		{ "name": "Show dashboard",  "priority": 2, "action": "./run.sh", "params": "show", "exitmenu": true },
+		{ "name": "Stop dashboard",  "priority": 3, "action": "./run.sh", "params": "stop",  "exitmenu": false, "status": false }
+		]
+	}
+	]
+}
