@@ -1,6 +1,6 @@
 __pycache__/
 .DS_Store
-# datos personales o generados en local (tareas): el servidor crea la carpeta al arrancar
+# personal or locally generated data (tasks): the server creates the folder on startup
 data/
 kindle/dashboard/nap.log
 .env

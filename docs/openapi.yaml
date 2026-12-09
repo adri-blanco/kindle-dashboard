@@ -1,0 +1,87 @@
+openapi: 3.1.0
+info:
+  title: Kindle Dashboard feed
+  version: 1.0.0
+  description: |
+    What your server must implement to fill one of the dashboard's two feed cards.
+
+    The dashboard calls **one URL per card**, the one you set in `.env` (`POSTER_URL` or `TEXT_URL`),
+    so the path below is only an example: use any path, and the same contract for both cards.
+    Each call should return one item, usually a random one: films, games, books, quotes, software projects…
+
+    - **Poster card** (the big one on the right, `POSTER_*`): draws `image` filling the box, and
+      `title · subtitle` underneath.
+    - **Text card** (the wide one at the bottom, `TEXT_*`): draws `title` in bold, `subtitle` in grey on the
+      right and up to two lines of `text`.
+
+    Fields a card doesn't draw are ignored. If the call fails (network, non-2xx, invalid JSON, no `title`),
+    the card repeats the last good item until the next refresh.
+
+    The dashboard refreshes once a day in the Kindle's daily mode, or every minute in the always-on mode,
+    so keep the endpoint cheap.
+servers:
+  - url: https://your-server.example
+paths:
+  /item:
+    get:
+      summary: One item for the card
+      operationId: getItem
+      security:
+        - {}
+        - bearer: []
+      responses:
+        "200":
+          description: The item to show.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Item"
+              examples:
+                film:
+                  summary: Poster card, films
+                  value: {title: "Blade Runner", subtitle: "1982", image: "/posters/blade-runner.jpg"}
+                game:
+                  summary: Poster card, games
+                  value: {title: "Outer Wilds", subtitle: "2019 · Mobius", image: "https://cdn.example/ow.png"}
+                project:
+                  summary: Text card, software projects
+                  value: {title: "ripgrep", subtitle: "★ 48k · Rust", text: "Recursively searches directories for a regex pattern."}
+                quote:
+                  summary: Text card, quotes
+                  value: {title: "Seneca", text: "Luck is what happens when preparation meets opportunity."}
+        "401":
+          description: Missing or wrong token. The card keeps its last good item.
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      description: |
+        Optional. If `POSTER_TOKEN` / `TEXT_TOKEN` is set, the dashboard sends `Authorization: Bearer <token>`
+        to this URL and to images on the same origin (scheme, host and port), never to other hosts.
+  schemas:
+    Item:
+      type: object
+      required: [title]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          description: Main text. Shrunk to fit; keep it short.
+          example: Blade Runner
+        subtitle:
+          type: string
+          description: Secondary line, already formatted as you want it shown (year, rating, author…).
+          example: "1982"
+        text:
+          type: string
+          description: Longer text. The text card shows up to two lines and cuts the rest with "…".
+        image:
+          type: string
+          format: uri-reference
+          description: |
+            Image URL (http or https), absolute or relative to the feed URL. Any format Pillow reads
+            (JPEG, PNG, WebP…), up to 5 MiB. Shown in greyscale, scaled and cropped to fill the box
+            (about 2:3 portrait). If it can't be loaded, the item is shown without it.
+          example: /posters/blade-runner.jpg
+      additionalProperties: true

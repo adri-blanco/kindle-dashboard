@@ -12,7 +12,7 @@ Keep passing the whole `Snapshot`. Don't introduce per-panel slices or a `Panel`
 
 ## Why
 
-- Each panel already reads exactly one field (`forecast`, `film`, `tasks`, `tech`, `now`), so there's no hidden coupling to remove.
+- Each panel already reads exactly one field (`forecast`, `poster`, `tasks`, `text_card`, `now`), so there's no hidden coupling to remove.
 - No test draws a panel on its own: panels are tested through `render(snap(...))`, and `snap()` fills every field with defaults. The setup cost the proposal targets doesn't exist.
 - `render` is already pure and tested in both themes and with missing data.
 - The deletion test fails: the change would move the "which field" knowledge from each panel's body into a declaration plus wiring in `render`, without concentrating anything.

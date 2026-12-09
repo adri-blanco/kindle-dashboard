@@ -1,4 +1,4 @@
-"""Tareas en SQLite: list(), board(today, limit), add(text, date), remove(id). Seguro con varios hilos y ante cortes de luz."""
+"""Tasks in SQLite: list(), board(today, limit), add(text, date), remove(id). Safe across threads and power cuts."""
 from __future__ import annotations
 
 import sqlite3
@@ -15,15 +15,15 @@ MAX_LEN = 120
 class Task:
     id: int
     text: str
-    date: str | None = None  # "AAAA-MM-DD": el Kindle no la enseña hasta ese día
+    date: str | None = None  # "YYYY-MM-DD": the Kindle hides it until that day
 
 
 @dataclass(frozen=True)
 class Board:
-    """Qué tarea va dónde (ver GLOSSARY.md). Cada lista ya viene ordenada."""
-    shown: list[Task]     # en el Kindle
-    overflow: list[Task]  # tocan, pero no caben
-    later: list[Task]     # con fecha futura
+    """Which task goes where (see GLOSSARY.md). Each list comes sorted."""
+    shown: list[Task]     # on the Kindle
+    overflow: list[Task]  # due, but they don't fit
+    later: list[Task]     # dated in the future
 
 
 class Tasks:
@@ -40,7 +40,7 @@ class Tasks:
                     self._ready = True
         con = sqlite3.connect(self.path)
         try:
-            with con:  # commit o rollback
+            with con:  # commit or rollback
                 yield con
         finally:
             con.close()
@@ -51,7 +51,7 @@ class Tasks:
         try:
             with con:
                 con.execute("CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY AUTOINCREMENT, text TEXT NOT NULL)")
-                if "date" not in [c[1] for c in con.execute("PRAGMA table_info(tasks)")]:  # bases de antes de las fechas
+                if "date" not in [c[1] for c in con.execute("PRAGMA table_info(tasks)")]:  # databases from before dates existed
                     con.execute("ALTER TABLE tasks ADD COLUMN date TEXT")
         finally:
             con.close()
@@ -61,8 +61,8 @@ class Tasks:
             return [Task(*row) for row in con.execute("SELECT id, text, date FROM tasks ORDER BY id")]
 
     def board(self, today: Date, limit: int) -> Board:
-        """Las que tocan: primero las sin fecha, luego por fecha; en empate, por orden de creación."""
-        tasks = self.list()  # ya por id = orden de creación; sorted() es estable
+        """The due ones: undated first, then by date; ties by creation order."""
+        tasks = self.list()  # already by id = creation order; sorted() is stable
         due = sorted((t for t in tasks if not t.date or t.date <= today.isoformat()), key=lambda t: t.date or "")
         later = sorted((t for t in tasks if t.date and t.date > today.isoformat()), key=lambda t: t.date)
         return Board(due[:limit], due[limit:], later)
@@ -78,7 +78,7 @@ class Tasks:
 
 
 def clean(text) -> str:
-    """Una sola línea, sin espacios sobrantes, 1..MAX_LEN caracteres. Si no, ValueError."""
+    """One line, no extra spaces, 1..MAX_LEN characters. Otherwise ValueError (its message is shown on the phone)."""
     if not isinstance(text, str):
         raise ValueError("la tarea tiene que ser texto")
     text = " ".join(text.split())
@@ -90,7 +90,7 @@ def clean(text) -> str:
 
 
 def clean_date(value) -> str | None:
-    """None o "" = sin fecha; si no, una fecha "AAAA-MM-DD" válida. Si no, ValueError."""
+    """None or "" = no date; otherwise a valid "YYYY-MM-DD" date. Otherwise ValueError."""
     if value in (None, ""):
         return None
     if not isinstance(value, str) or len(value) != 10:

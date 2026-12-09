@@ -23,7 +23,7 @@
   body {
     margin: 0; min-height: 100dvh; background: var(--bg); color: var(--fg);
     font: 16px/1.4 Menlo, "DejaVu Sans Mono", ui-monospace, monospace;
-    /* cuadrícula de fondo, como el dashboard */
+    /* background grid, like the dashboard */
     background-image: linear-gradient(var(--line) 3px, transparent 3px), linear-gradient(90deg, var(--line) 3px, transparent 3px);
     background-size: 20px 20px;
     padding: env(safe-area-inset-top) 16px calc(24px + env(safe-area-inset-bottom));
@@ -40,7 +40,7 @@
     clip-path: polygon(14px 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%, 0 14px);
     padding: 26px 16px 16px;
   }
-  /* las esquinas achaflanadas necesitan su propio trazo */
+  /* chamfered corners need their own stroke */
   .panel::before, .panel::after { content: ""; position: absolute; width: 20px; height: 2px; background: var(--fg); }
   .panel::before { top: 5px; left: -3px; transform: rotate(-45deg); }
   .panel::after { bottom: 5px; right: -3px; transform: rotate(-45deg); }
@@ -66,13 +66,13 @@
   .icon:active { background: var(--fg); color: var(--tab-fg); }
   .add { background: var(--fg); color: var(--tab-fg); }
   .icon:disabled { opacity: .5; }
-  /* móvil: el input en su fila y los 4 iconos debajo, a lo ancho */
+  /* phone: the input on its own row and the 4 icons below, full width */
   @media (max-width: 480px) {
     form { flex-wrap: wrap; }
     form > input { flex-basis: 100%; }
     .icon { flex: 1; }
   }
-  /* el input de fecha va encima del icono, invisible: así el toque abre el selector nativo en cualquier móvil */
+  /* the date input sits invisibly over the icon, so a tap opens the native picker on any phone */
   .cal input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; padding: 0; border: 0; cursor: pointer; }
   .cal:focus-within { outline: 3px solid var(--fg); outline-offset: 2px; }
   .cal .k3, .cal.on .k1 { display: none; }
@@ -123,7 +123,7 @@
       <button class="icon add" type="submit" aria-label="Añadir" title="Añadir">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M10.5,4 H13.5 V10.5 H20 V13.5 H13.5 V20 H10.5 V13.5 H4 V10.5 H10.5 Z"/></svg>
       </button>
-      <!-- ❄ sin U+FE0F: DejaVu (el Kindle) tiene ❄ pero no su variante emoji; 🛒 lo dibuja server.py -->
+      <!-- ❄ without U+FE0F: DejaVu (the Kindle) has ❄ but not its emoji variant; server.py draws 🛒 -->
       <button class="icon helper" type="button" data-template="❄ Sacar {} del congelador" aria-label="Sacar del congelador" title="Sacar del congelador">
         <svg viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2.5">
           <g id="arm"><path d="M12,12 V2.5"/><path d="M9,4.5 L12,7.5 L15,4.5"/></g>
@@ -166,8 +166,8 @@
 const $ = (s) => document.querySelector(s);
 const list = $("#list"), form = $("#add"), input = $("#text"), error = $("#error"), date = $("#date");
 const dm = (iso) => iso.slice(8, 10) + "/" + iso.slice(5, 7);
-date.min = new Date().toLocaleDateString("sv"); // AAAA-MM-DD; solo limita el selector
-// K1 sin fecha, K3 con fecha; la fecha elegida se ve debajo hasta añadir la tarea
+date.min = new Date().toLocaleDateString("sv"); // YYYY-MM-DD; only limits the picker
+// K1 undated, K3 dated; the chosen date shows below until the task is added
 function showDate() {
   date.parentElement.classList.toggle("on", !!date.value);
   $(".when").hidden = !date.value;
@@ -187,7 +187,7 @@ async function api(method, path = "", body) {
   return res.status === 204 ? null : res.json();
 }
 
-// borrar con deshacer: la fila pasa a "Borrada · DESHACER" y el DELETE sale a los 4 s
+// delete with undo: the row turns into "Borrada · DESHACER" and the DELETE goes out after 4 s
 const UNDO_MS = 4000;
 let pending = null; // { id, timer }
 function flush() {
@@ -228,14 +228,14 @@ function row(t, label, hidden) {
   const del = Object.assign(document.createElement("button"), { className: "del", type: "button", textContent: "✕" });
   del.setAttribute("aria-label", `Borrar «${t.text}»`);
   del.onclick = () => run(async () => {
-    await flush(); // solo una pendiente: la anterior se borra ya
+    await flush(); // only one pending: the previous one is deleted now
     pending = { id: t.id, timer: setTimeout(() => run(flush), UNDO_MS) };
   });
   li.append(del);
   return li;
 }
 
-// el servidor ya decide qué va dónde (tasks.py, Tasks.board()); aquí solo se pinta
+// the server already decides what goes where (tasks.py, Tasks.board()); here it's only drawn
 function render({ shown, overflow, later }) {
   list.replaceChildren();
   if (!shown.length && !overflow.length && !later.length) {
@@ -291,9 +291,9 @@ document.querySelectorAll(".helper").forEach((b) => {
   };
 });
 
-// al salir de la página, el borrado pendiente se envía ya; al volver, se refresca
+// leaving the page sends the pending delete now; coming back refreshes
 document.addEventListener("visibilitychange", () => document.visibilityState === "visible" ? run(() => {}) : flush());
-// sin un listener de touchstart, Safari en iOS no aplica :active (la respuesta al pulsar)
+// without a touchstart listener, iOS Safari doesn't apply :active (the tap feedback)
 document.addEventListener("touchstart", () => {}, { passive: true });
 run(() => {});
 </script>

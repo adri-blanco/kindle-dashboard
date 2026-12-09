@@ -1,36 +1,36 @@
 #!/bin/sh
-# Dashboard: descarga una PNG del servidor y la pinta si cambió.
-#   loop : siempre despierto, descarga cada INTERVAL s. Se aparta mientras KOReader está abierto.
-#   nap  : modo diario. Duerme hasta las 00:01 y actualiza. Botón de encendido = refrescar ya;
-#          tras despertar queda GRACE s despierto para abrir KOReader (se aparta hasta que se cierre)
-#          o KUAL → Stop dashboard.
-#   keys : en ambos modos, el botón central refresca (solo con el Kindle despierto).
-# Uso: run.sh start | nap-start | stop | show
-URL="http://192.168.1.130/dashboard.png"  # tu servidor, por IP: el Kindle no resuelve nombres .local
+# Dashboard: downloads a PNG from the server and paints it if it changed.
+#   loop : always awake, downloads every INTERVAL s. Steps aside while KOReader is open.
+#   nap  : daily mode. Sleeps until 00:01 and updates. Power button = refresh now;
+#          after waking it stays awake GRACE s to open KOReader (steps aside until it closes)
+#          or KUAL → Stop dashboard.
+#   keys : in both modes, the centre button refreshes (only while the Kindle is awake).
+# Usage: run.sh start | nap-start | stop | show
+URL="http://192.168.1.130/dashboard.png"  # your server, by IP: the Kindle can't resolve .local names
 INTERVAL=60
 GRACE=${GRACE:-90}
-TZ_LOCAL="CET-1CEST,M3.5.0,M10.5.0/3"  # el reloj del Kindle va en UTC
+TZ_LOCAL="CET-1CEST,M3.5.0,M10.5.0/3"  # the Kindle's clock runs in UTC
 DIR=$(dirname "$0")
 LOG=$DIR/nap.log
 PID=/tmp/dashboard.pid
 KPID=/tmp/dashboard-keys.pid
-KEYDEV=/dev/input/event1  # fiveway del Kindle 4
-KEY_OK=194                # botón central
+KEYDEV=/dev/input/event1  # the Kindle 4's 5-way pad
+KEY_OK=194                # centre button
 IMG=/tmp/dashboard.png
 
-# URL + % de batería, que el servidor pinta en la cabecera
+# URL + battery %, which the server draws in the header
 url() {
 	echo "$URL?bat=$(lipc-get-prop com.lab126.powerd battLevel)"
 }
 
 log() { echo "$(date '+%F %T') $*" >> $LOG; }
 
-# Descarga y pinta si cambió ($1 = modo: nombre del fichero temporal; $2 = force para pintar siempre)
-# Devuelve error solo si falla la descarga.
+# Downloads and paints if it changed ($1 = mode: temp file name; $2 = force to always paint)
+# Returns an error only if the download fails.
 fetch_paint() {
-	new=$IMG.$1  # uno por modo: el botón y el bucle pueden descargar a la vez
-	rm -f $new  # BusyBox wget no sobrescribe
-	# este wget no tiene timeout: si el servidor no responde se cuelga minutos con el wifi encendido
+	new=$IMG.$1  # one per mode: the button and the loop may download at once
+	rm -f $new  # BusyBox wget doesn't overwrite
+	# this wget has no timeout: if the server doesn't answer it hangs for minutes with wifi on
 	wget -q -O $new "$(url $1)" &
 	w=$!
 	(sleep 20; kill $w 2>/dev/null) &
@@ -44,21 +44,21 @@ fetch_paint() {
 	eips -c && eips -f -g $IMG
 }
 
-# Tras despertar, cmState dice CONNECTED antes de que haya red: reintentar la descarga
+# After waking, cmState says CONNECTED before the network is up: retry the download
 fetch_retry() {
 	i=0
 	until fetch_paint nap force || [ $i -ge 10 ]; do sleep 3; i=$((i + 1)); done
-	log "descarga tras $i reintentos"
+	log "downloaded after $i retries"
 }
 
-secs_to_midnight() {  # hasta las 00:01 hora local
+secs_to_midnight() {  # until 00:01 local time
 	set -- $(TZ=$TZ_LOCAL date '+%H %M %S')
 	echo $((86460 - ${1#0} * 3600 - ${2#0} * 60 - ${3#0}))
 }
 
 stop_keys() {
 	[ -f $KPID ] && kill "$(cat $KPID)" 2>/dev/null
-	pkill -f "if=$KEYDEV" 2>/dev/null  # el dd que queda esperando una tecla
+	pkill -f "if=$KEYDEV" 2>/dev/null  # the dd left waiting for a key
 	rm -f $KPID
 }
 
@@ -68,7 +68,7 @@ start | nap-start)
 	stop_keys
 	"$0" keys </dev/null >/dev/null 2>&1 &
 	echo $! > $KPID
-	rm -f $IMG  # al arrancar, pintar siempre aunque la imagen no haya cambiado
+	rm -f $IMG  # on start, always paint even if the image didn't change
 	if [ "$1" = start ]; then
 		"$0" loop </dev/null >/dev/null 2>&1 &
 	else
@@ -81,8 +81,8 @@ show)
 	;;
 paint)
 	trap '' HUP
-	sleep 3  # deja que KUAL termine de cerrarse antes de pintar
-	fetch_paint show force || { [ -f $IMG ] && eips -f -g $IMG; }  # sin red: la última
+	sleep 3  # let KUAL finish closing before painting
+	fetch_paint show force || { [ -f $IMG ] && eips -f -g $IMG; }  # no network: the last one
 	;;
 stop)
 	[ -f $PID ] && kill "$(cat $PID)" 2>/dev/null
@@ -92,23 +92,23 @@ stop)
 	;;
 keys)
 	trap '' HUP
-	# cada evento de /dev/input son 16 bytes: tiempo (4 u16), tipo, código, valor (2 u16)
+	# each /dev/input event is 16 bytes: time (4 u16), type, code, value (2 u16)
 	while true; do
 		set -- $(dd if=$KEYDEV bs=16 count=1 2>/dev/null | od -An -tu2)
-		[ $# -ge 7 ] || { sleep 5; continue; }  # sin dispositivo: no quemar CPU
-		[ "$5 $6 $7" = "1 $KEY_OK 1" ] || continue  # tecla (1), botón central, pulsada (1)
-		pgrep -f reader.lua >/dev/null && continue  # en KOReader el botón es suyo
-		log "botón central"
+		[ $# -ge 7 ] || { sleep 5; continue; }  # no device: don't burn CPU
+		[ "$5 $6 $7" = "1 $KEY_OK 1" ] || continue  # key (1), centre button, pressed (1)
+		pgrep -f reader.lua >/dev/null && continue  # inside KOReader the button is its own
+		log "centre button"
 		fetch_paint key force
 	done
 	;;
 loop)
-	trap '' HUP  # sin nohup en este BusyBox: sobrevive al cerrar SSH/KUAL
+	trap '' HUP  # no nohup in this BusyBox: survives closing SSH/KUAL
 	lipc-set-prop com.lab126.powerd preventScreenSaver 1
 	sleep 3
 	while true; do
 		if pgrep -f reader.lua >/dev/null; then
-			rm -f $IMG  # fuerza repintado al cerrar KOReader
+			rm -f $IMG  # force a repaint when KOReader closes
 		else
 			fetch_paint awake
 		fi
@@ -117,30 +117,30 @@ loop)
 	;;
 nap)
 	trap '' HUP
-	log "inicio modo diario"
+	log "daily mode started"
 	sleep 3
 	fetch_retry
 	while true; do
 		lipc-set-prop com.lab126.powerd preventScreenSaver 1
 		t=0
-		while [ $t -lt $GRACE ]; do  # ventana para abrir KOReader o KUAL
+		while [ $t -lt $GRACE ]; do  # window to open KOReader or KUAL
 			if pgrep -f reader.lua >/dev/null; then
-				lipc-set-prop com.lab126.powerd preventScreenSaver 0  # KOReader gestiona su propio reposo
+				lipc-set-prop com.lab126.powerd preventScreenSaver 0  # KOReader manages its own sleep
 				while pgrep -f reader.lua >/dev/null; do sleep 5; done
 				lipc-set-prop com.lab126.powerd preventScreenSaver 1
-				sleep 10  # deja que el sistema repinte su pantalla de inicio antes de tapar
+				sleep 10  # let the system repaint its home screen before covering it
 				fetch_retry
 				t=0
 			fi
 			sleep 2
 			t=$((t + 2))
 		done
-		S=${NAP:-$(secs_to_midnight)}  # NAP solo para pruebas
-		log "duermo $S s"
+		S=${NAP:-$(secs_to_midnight)}  # NAP is for testing only
+		log "sleeping $S s"
 		echo 0 > /sys/class/rtc/rtc1/wakealarm
 		echo $(($(cat /sys/class/rtc/rtc1/since_epoch) + S)) > /sys/class/rtc/rtc1/wakealarm
-		echo mem > /sys/power/state  # aquí se duerme; despierta la alarma o el botón de encendido
-		log "despierto"
+		echo mem > /sys/power/state  # sleeps here; the alarm or the power button wakes it
+		log "awake"
 		fetch_retry
 	done
 	;;

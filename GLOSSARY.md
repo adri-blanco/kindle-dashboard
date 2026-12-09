@@ -10,8 +10,10 @@
 
 **later**: tasks with a future date. The phone lists them under "programadas"; they move to shown or overflow on their day.
 
-**digital-garden**: the user's Obsidian vault and its API, the source of the Film and Tech cards. Read only through `Garden(url, token, vault)` in `dashboard/garden.py`. If a request fails, `Garden` repeats its last good result; with none yet (e.g. right after a restart) or no `url`, it returns `None` and the card says so.
+**Feed**: any HTTP API that returns one Item per `GET`, as described in `docs/openapi.yaml`. Read only through `Feed(url, token)` in `dashboard/feed.py`. If a request fails, `Feed` repeats its last good Item; with none yet (e.g. right after a restart) or no `url`, it returns `None` and the card says so.
 
-**Film**: a random film or series from digital-garden (`GET /media/rand`): title, year and a greyscale poster read from the vault, never from outside it. Drawn on the CINE card.
+**Item**: what a Feed returns: `title`, and optionally `subtitle`, `text` and an `image` (loaded in greyscale).
 
-**Tech**: a random saved project from digital-garden (`GET /tech/rand`): name, repo, kind, language, stars and a short description. Drawn on the TECH card.
+**Poster card**: the big card on the right (`POSTER_*`, titled CINE by default): the Item's image and `title · subtitle`.
+
+**Text card**: the wide card at the bottom (`TEXT_*`, titled TECH by default): the Item's title, subtitle and two lines of text.

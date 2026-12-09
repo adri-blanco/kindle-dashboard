@@ -5,7 +5,7 @@
 
 # CASA//ARCO — a wall dashboard for an old Kindle
 
-Turns a jailbroken Kindle 4 into a wall panel with the weather, a to-do list, a countdown, a film and a tech project. The Kindle does almost nothing: it downloads a 600×800 greyscale PNG from a small server on your network and paints it with `eips`. With the daily mode, a charge lasts weeks.
+Turns a jailbroken Kindle 4 into a wall panel with the weather, a to-do list, a countdown and two cards fed by any API you like (a film reminder or motivational notes, for example). The Kindle does almost nothing: it downloads a 600×800 greyscale PNG from a small server on your network and paints it with `eips`. With the daily mode, a charge lasts weeks.
 
 ![Dashboard](docs/screenshot.png)
 
@@ -16,7 +16,7 @@ Turns a jailbroken Kindle 4 into a wall panel with the weather, a to-do list, a 
 | Weather | [Open-Meteo](https://open-meteo.com) (free, no key): temperature, max/min, chance of rain and the hours with rain expected |
 | Countdown | Days left to a date you choose |
 | Tasks | A SQLite list you edit from your phone; dated tasks only appear from their day on |
-| Film and Tech | *Optional.* A random film and a random software project from a personal knowledge-base API (see [Film and Tech cards](#film-and-tech-cards-optional)). Without it, the cards say so and everything else works |
+| Feed cards (CINE, TECH) | *Optional.* One item each from any HTTP API that implements [`docs/openapi.yaml`](docs/openapi.yaml): films, games, quotes… (see [Feed cards](#feed-cards-optional)). Without one, the card says so and everything else works |
 | Header | Date, time of the last repaint and the Kindle's battery |
 
 The on-screen text is in Spanish (days, months, labels).
@@ -43,7 +43,7 @@ cp .env.example .env
 | `TITLE` | Header title |
 | `TZ` | Server timezone ([tz database name](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones)): dates, times and what counts as "today" for tasks |
 | `THEME` | `light`, or `dark` (neon glow) |
-| `GARDEN_URL`, `GARDEN_TOKEN`, `VAULT` | Optional Film and Tech cards, see [below](#film-and-tech-cards-optional) |
+| `POSTER_*`, `TEXT_*` | Optional feed cards, see [below](#feed-cards-optional) |
 
 `.env` is ignored by git, so your settings and tokens stay local. Docker Compose passes it to the container, and `server.py` reads it too when run without Docker. Restart the server after changing it.
 
@@ -59,7 +59,7 @@ docker compose up -d --build
 
 The page and the image are then on port 80 of that machine. The build runs the test suite and stops if it fails. Tasks are kept in `./data`, which survives rebuilds.
 
-For Docker settings that only apply to your machine (extra volumes or networks, such as the folder with the posters), create a `compose.override.yaml` next to `compose.yaml`: Docker Compose merges it automatically, and it's ignored by git.
+For Docker settings that only apply to your machine (extra volumes or networks, such as joining the network of the API that feeds the cards), create a `compose.override.yaml` next to `compose.yaml`: Docker Compose merges it automatically, and it's ignored by git.
 
 To update a remote server from your computer, copy the code and rebuild:
 
@@ -128,22 +128,24 @@ The Kindle picks up changes on its next refresh. The page is a single file, `web
 
 API: `GET /api/tasks` returns `{"shown", "overflow", "later"}` already sorted; `POST /api/tasks` with `{"text": "…", "date": "YYYY-MM-DD"}` (date optional); `DELETE /api/tasks/<id>`.
 
-## Film and Tech cards (optional)
+## Feed cards (optional)
 
-These cards read from a personal knowledge-base API ([digital-garden](GLOSSARY.md), in this setup). To use your own, set in `.env`:
+The two cards on the right and at the bottom aren't tied to any service: each one calls a URL you choose and draws the item it gets back. Point them at films and software projects, or at games and motivational quotes. Set in `.env`:
 
 | Variable | Meaning |
 |---|---|
-| `GARDEN_URL` | Base URL of the API |
-| `GARDEN_TOKEN` | Sent as `Authorization: Bearer <token>` |
-| `VAULT` | Folder where poster images live (default `/vault`; mount it read-only in `compose.override.yaml`) |
+| `POSTER_URL` | Full URL for the big card with an image. Empty: no card data |
+| `POSTER_TOKEN` | Optional. Sent as `Authorization: Bearer <token>` |
+| `POSTER_LABEL` | The card's title (default `CINE`) |
+| `TEXT_URL`, `TEXT_TOKEN`, `TEXT_LABEL` | The same for the wide text card at the bottom (default title `TECH`) |
 
-The API needs two endpoints that return one random item each:
+Each URL must answer `GET` with one JSON item, usually a random one. The contract, with examples, is in [`docs/openapi.yaml`](docs/openapi.yaml):
 
-- `GET /media/rand` → `{"title": "Dune (2021)", "year": 2021, "poster": "[[Posters/dune.jpg]]"}`. The poster is a path inside `VAULT`, written as a wikilink.
-- `GET /tech/rand` → `{"title": "ripgrep", "repo": "BurntSushi/ripgrep", "kind": "cli", "stars": 48210, "language": "Rust", "description": "…"}`.
+```json
+{"title": "Blade Runner", "subtitle": "1982", "image": "/posters/blade-runner.jpg", "text": "…"}
+```
 
-If a request fails, the card repeats the last good result. Everything about this source lives in `dashboard/garden.py`, so adapting it to another API only touches that file.
+Only `title` is required. The poster card draws `image` (absolute or relative to the URL) and `title · subtitle`; the text card draws `title`, `subtitle` and two lines of `text`. The token only goes to the feed's own origin, never to images on other hosts. If a request fails, the card repeats the last good item. The client is `dashboard/feed.py`.
 
 ## Development
 
@@ -157,7 +159,7 @@ python3 dashboard/server.py --once /tmp/check.png
 
 The first command runs the tests, which need no internet. The second renders one image to check a design change.
 
-`snapshot()` gathers all the data (weather, time, tasks, digital-garden) and `render(snapshot, theme)` is a pure function, so the whole image can be tested without a network. The project's terms are in [`GLOSSARY.md`](GLOSSARY.md) and design decisions in [`docs/adr/`](docs/adr/).
+`snapshot()` gathers all the data (weather, time, tasks, feeds) and `render(snapshot, theme)` is a pure function, so the whole image can be tested without a network. The project's terms are in [`GLOSSARY.md`](GLOSSARY.md) and design decisions in [`docs/adr/`](docs/adr/).
 
 ## Known limitations
 
@@ -170,10 +172,10 @@ The first command runs the tests, which need no internet. The second renders one
 
 | Path | Purpose |
 |---|---|
-| `dashboard/` | Server: image and API (`server.py`), tasks (`tasks.py`), Film and Tech source (`garden.py`), tests (`test_server.py`) |
+| `dashboard/` | Server: image and API (`server.py`), tasks (`tasks.py`), feed client (`feed.py`), tests (`test_server.py`) |
 | `web/` | Tasks page for the phone, with its manifest and icons |
 | `kindle/dashboard/` | KUAL extension (`run.sh`, `menu.json`, `config.xml`) |
 | `data/` | Created at runtime: `tasks.db`. Not in git |
 | `logo/` | Logo files and usage guide ([`logo/GUIA.md`](logo/GUIA.md)) |
-| `docs/` | README screenshot and design decisions (`adr/`) |
+| `docs/` | README screenshot, feed contract (`openapi.yaml`) and design decisions (`adr/`) |
 | `GLOSSARY.md` | The project's terms |

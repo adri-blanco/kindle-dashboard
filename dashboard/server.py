@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Sirve /dashboard.png (600×800, grises) para el Kindle, estilo HUD/terminal.
-Paneles: tiempo (Open-Meteo), cuenta atrás, una película y un proyecto tech al azar de digital-garden
-(garden.py) y tareas (SQLite, tasks.py). Toda la configuración sale de .env (ver .env.example).
-Uso: python3 dashboard/server.py [puerto]       -> servidor (8000 por defecto)
-     python3 dashboard/server.py --once out.png    -> renderiza una vez (prueba)
-En / sirve web/ (gestor de tareas para el móvil) y la API /api/tasks (GET, POST {"text"}, DELETE /<id>).
+"""Serves /dashboard.png (600×800, greyscale) for the Kindle, in a HUD/terminal style.
+Panels: weather (Open-Meteo), countdown, two generic feeds (feed.py, contract in docs/openapi.yaml)
+and tasks (SQLite, tasks.py). All settings come from .env (see .env.example).
+Usage: python3 dashboard/server.py [port]           -> server (8000 by default)
+       python3 dashboard/server.py --once out.png   -> render once (for testing)
+At / it serves web/ (the phone's task manager) and the API /api/tasks (GET, POST {"text"}, DELETE /<id>).
 
-Flujo: snapshot() reúne todos los datos (red, reloj, ficheros) -> render(snapshot, tema) es puro."""
+Flow: snapshot() gathers all the data (network, clock, files) -> render(snapshot, tema) is pure."""
 from __future__ import annotations
 
 import io
@@ -23,32 +23,32 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
-from garden import Film, Garden, Tech
+from feed import Feed, Item
 from tasks import Task, Tasks
 
 ROOT = Path(__file__).resolve().parent.parent
 
 
 def load_env(path):
-    """KEY=valor de .env al entorno, sin pisar lo que ya venga de fuera (Docker ya lo pasa con env_file)."""
+    """KEY=value lines from .env into the environment, never overriding what comes from outside (Docker passes it with env_file)."""
     if path.exists():
         for line in path.read_text().splitlines():
             key, eq, value = line.strip().partition("=")
             if eq and key and not key.startswith("#"):
                 os.environ.setdefault(key.strip(), value.strip().strip("\"'"))
-    time.tzset()  # por si .env trae TZ
+    time.tzset()  # in case .env sets TZ
 
 
 load_env(ROOT / ".env")
 W, H = 600, 800  # Kindle 4
-DATA = ROOT / "data"  # contenido compartido con el frontend
+DATA = ROOT / "data"  # content shared with the frontend
 TITLE = os.environ.get("TITLE", "CASA//ARCO")
-WEATHER_CITY = os.environ.get("WEATHER_CITY", "")  # sin ciudad: sin tiempo
-# fecha inválida = error al arrancar, mejor que una cuenta atrás mal en la pared
+WEATHER_CITY = os.environ.get("WEATHER_CITY", "")  # no city: no weather
+# an invalid date fails at startup, better than a wrong countdown on the wall
 COUNTDOWN = date.fromisoformat(os.environ["COUNTDOWN_DATE"]) if os.environ.get("COUNTDOWN_DATE") else None
 COUNTDOWN_LABEL = os.environ.get("COUNTDOWN_LABEL", "CUENTA ATRÁS")
 TASKS = Tasks(DATA / "tasks.db")
-WEB = ROOT / "web"  # frontend del móvil, servido en /
+WEB = ROOT / "web"  # phone frontend, served at /
 STATIC = {".html": "text/html; charset=utf-8", ".webmanifest": "application/manifest+json",
           ".png": "image/png", ".svg": "image/svg+xml"}
 GEOCODE_URL = "https://geocoding-api.open-meteo.com/v1/search?count=1&language=es&name="
@@ -60,8 +60,8 @@ WEATHER_URL = (
     "&timezone={timezone}&forecast_days=1"
 )
 WEATHER_TTL = 15 * 60
-THEME = os.environ.get("THEME", "light")  # "dark": versión oscura con halo de neón
-# Menlo (Mac) y DejaVu Sans Mono (Raspberry Pi/Debian) son casi la misma fuente
+THEME = os.environ.get("THEME", "light")  # "dark": dark version with a neon glow
+# Menlo (Mac) and DejaVu Sans Mono (Raspberry Pi/Debian) are almost the same font
 FONTS = {
     "regular": [("/System/Library/Fonts/Menlo.ttc", 0), ("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", 0)],
     "bold": [("/System/Library/Fonts/Menlo.ttc", 1), ("/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf", 0)],
@@ -73,7 +73,7 @@ MONTHS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio",
           "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
 
 
-# ---------- utilidades ----------
+# ---------- helpers ----------
 def font(size, style="regular"):
     for path, idx in FONTS[style]:
         if Path(path).exists():
@@ -82,7 +82,7 @@ def font(size, style="regular"):
 
 
 def fitted(text, size, maxw, style="regular"):
-    """La fuente más grande (≤ size) con la que text cabe en maxw."""
+    """The largest font (≤ size) at which text fits in maxw."""
     while size > 8 and font(size, style).getlength(text) > maxw:
         size -= 2
     return font(size, style)
@@ -101,26 +101,26 @@ def wrap(d, text, f, width):
 
 
 def crop_fill(img, w, h):
-    """Escala y recorta al centro para llenar w×h."""
+    """Scales and centre-crops to fill w×h."""
     r = max(w / img.width, h / img.height)
     img = img.resize((round(img.width * r), round(img.height * r)), Image.LANCZOS)
     x, y = (img.width - w) // 2, (img.height - h) // 2
     return img.crop((x, y, x + w, y + h))
 
 
-# ---------- previsión (Open-Meteo) ----------
+# ---------- forecast (Open-Meteo) ----------
 @dataclass(frozen=True)
 class Forecast:
     temp: int
     description: str
     max: int
     min: int
-    rain: int  # probabilidad máxima del día, %
-    rain_hours: list  # [(hora "HH:MM", mm, prob)] que quedan hoy
+    rain: int  # the day's highest chance of rain, %
+    rain_hours: list  # [(hour "HH:MM", mm, prob)] left today
 
 
 def describe(code):
-    """Código WMO -> texto corto."""
+    """WMO code -> short text."""
     for codes, text in [((0,), "Despejado"), ((1, 2), "Poco nuboso"), ((3,), "Nublado"),
                         ((45, 48), "Niebla"), (range(51, 58), "Llovizna"),
                         (range(61, 68), "Lluvia"), (range(71, 78), "Nieve"),
@@ -131,7 +131,7 @@ def describe(code):
 
 
 def rain_hours(hourly, now):
-    """Horas que quedan hoy con lluvia posible: (hora, mm, prob). Prob en decenas para no repintar por nada."""
+    """Hours left today with possible rain: (hour, mm, prob). Prob rounded to tens so the image doesn't change for nothing."""
     out = []
     for t, mm, p in zip(hourly["time"], hourly["precipitation"], hourly["precipitation_probability"]):
         mm, p = round(mm or 0, 1), round(p or 0, -1)
@@ -141,7 +141,7 @@ def rain_hours(hourly, now):
 
 
 def parse_forecast(data, now):
-    """JSON de Open-Meteo -> Forecast. Es el único sitio que conoce la forma del JSON."""
+    """Open-Meteo JSON -> Forecast. The only place that knows the JSON's shape."""
     cur, day = data["current"], data["daily"]
     return Forecast(round(cur["temperature_2m"]), describe(cur["weather_code"]),
                     round(day["temperature_2m_max"][0]), round(day["temperature_2m_min"][0]),
@@ -157,50 +157,53 @@ def get_json(url):
 
 
 def weather_url(place):
-    """place: el primer resultado del geocoding de Open-Meteo (latitude, longitude, timezone)."""
+    """place: the first result of Open-Meteo's geocoding (latitude, longitude, timezone)."""
     return WEATHER_URL.format(latitude=place["latitude"], longitude=place["longitude"],
                               timezone=urllib.parse.quote(place.get("timezone") or "auto", safe=""))
 
 
 def forecast(now):
-    """Cachea WEATHER_TTL; si falla, usa el último dato bueno (o None). La ciudad se geolocaliza una vez."""
+    """Cached for WEATHER_TTL; on failure, the last good data (or None). The city is geocoded once."""
     if WEATHER_CITY and time.time() - _weather["at"] > WEATHER_TTL:
         try:
             if not _weather["place"]:
                 found = get_json(GEOCODE_URL + urllib.parse.quote(WEATHER_CITY)).get("results")
                 if not found:
-                    raise ValueError(f"ciudad no encontrada: {WEATHER_CITY}")
+                    raise ValueError(f"city not found: {WEATHER_CITY}")
                 _weather["place"] = found[0]
             _weather["data"] = get_json(weather_url(_weather["place"]))
             _weather["at"] = time.time()
         except Exception as e:
-            print("tiempo no disponible:", e, file=sys.stderr)
+            print("weather unavailable:", e, file=sys.stderr)
     return parse_forecast(_weather["data"], now) if _weather["data"] else None
 
 
-# ---------- snapshot: todo lo que se pinta ----------
+# ---------- snapshot: everything that gets drawn ----------
 @dataclass(frozen=True)
 class Snapshot:
     now: datetime
     forecast: Forecast | None
-    film: Film | None
-    tasks: list  # Task de Board.shown
-    tech: Tech | None
+    poster: Item | None  # feed of the big card with an image (CINE by default)
+    tasks: list  # Task from Board.shown
+    text_card: Item | None  # feed of the text card (TECH by default)
     bat: int | None = None
 
 
-GARDEN = Garden(os.environ.get("GARDEN_URL"), os.environ.get("GARDEN_TOKEN", ""),  # sin url: sin película ni tech
-                Path(os.environ.get("VAULT", "/vault")))  # el vault de digital-garden, montado solo lectura
+# no url: the card says there's no data
+POSTER = Feed(os.environ.get("POSTER_URL"), os.environ.get("POSTER_TOKEN", ""))
+TEXT_FEED = Feed(os.environ.get("TEXT_URL"), os.environ.get("TEXT_TOKEN", ""))
+POSTER_LABEL = os.environ.get("POSTER_LABEL", "CINE")
+TEXT_LABEL = os.environ.get("TEXT_LABEL", "TECH")
 
 
 def snapshot(bat=None):
     now = datetime.now()
-    return Snapshot(now, forecast(now), GARDEN.film(), TASKS.board(now.date(), KINDLE_TASKS).shown, GARDEN.tech(), bat)
+    return Snapshot(now, forecast(now), POSTER.item(), TASKS.board(now.date(), KINDLE_TASKS).shown, TEXT_FEED.item(), bat)
 
 
-# ---------- tema (claro / oscuro) ----------
+# ---------- theme (light / dark) ----------
 def glow(img, draw_fn, blur=5):
-    """Dibuja draw_fn con halo de neón (sobre fondo oscuro)."""
+    """Draws draw_fn with a neon glow (on a dark background)."""
     layer = Image.new("L", img.size, 0)
     draw_fn(ImageDraw.Draw(layer))
     halo = layer.filter(ImageFilter.GaussianBlur(blur)).point(lambda v: min(255, int(v * 1.6)))
@@ -211,7 +214,7 @@ def glow(img, draw_fn, blur=5):
 
 @dataclass(frozen=True)
 class Tema:
-    """Todo se dibuja en oscuro (blanco sobre negro). Claro = sin halo e invertido al final."""
+    """Everything is drawn dark (white on black). Light = no glow, inverted at the end."""
     light: bool
 
     def halo(self, img, draw_fn):
@@ -220,22 +223,22 @@ class Tema:
             return img
         return glow(img, draw_fn)
 
-    def photo(self, im):  # en claro se pre-invierte: finish() la vuelve a invertir = original
+    def photo(self, im):  # pre-inverted in light mode: finish() inverts it back = original
         return ImageOps.invert(im) if self.light else im
 
     def finish(self, img):
         return ImageOps.invert(img) if self.light else img
 
 
-# ---------- dibujo ----------
+# ---------- drawing ----------
 def chamfer(box, c=14):
     x0, y0, x1, y1 = box
     return [(x0 + c, y0), (x1, y0), (x1, y1 - c), (x1 - c, y1), (x0, y1), (x0, y0 + c)]
 
 
 def logo(img, x, y, size, ss=4):
-    """Pega el símbolo (logo/kindle-dashboard-symbol.svg) en blanco, suavizado a 4×."""
-    k = size * ss / 200  # el panel mide 200 unidades del SVG (28..228)
+    """Pastes the symbol (logo/kindle-dashboard-symbol.svg) in white, antialiased at 4×."""
+    k = size * ss / 200  # the panel spans 200 SVG units (28..228)
     arc = [(128 + 36 * math.cos(math.radians(a)), 128 - 36 * math.sin(math.radians(a))) for a in range(0, 181, 10)]
     pts = [(68, 28), (228, 28), (228, 188), (188, 228), (164, 228), *arc, (92, 228), (28, 228), (28, 68)]
     mask = Image.new("L", (size * ss,) * 2, 0)
@@ -249,7 +252,7 @@ def tab(d, x, y, text):
     d.text((x + 8, y + 10), text, fill=0, font=f, anchor="lm")
 
 
-def intensity(mm):  # umbrales de AEMET en mm/h
+def intensity(mm):  # AEMET thresholds in mm/h
     for limit, name in ((0.1, "POSIBLE"), (2, "DÉBIL"), (15, "MODERADA"), (30, "FUERTE")):
         if mm < limit:
             return name
@@ -257,7 +260,7 @@ def intensity(mm):  # umbrales de AEMET en mm/h
 
 
 def rain_list(d, rows, box):
-    """Una fila por hora con lluvia: hora, intensidad (4 bloques), mm y probabilidad. Solo las que caben."""
+    """One row per rainy hour: hour, intensity (4 blocks), mm and probability. Only the ones that fit."""
     x0, y0, x1, y1 = box
     if not rows:
         d.text((x0, y0 + 12), "SIN LLUVIA PREVISTA", fill=150, font=font(15), anchor="lm")
@@ -278,13 +281,13 @@ def rain_list(d, rows, box):
         d.text((x0 + 106, y), name, fill=255, font=fitted(name, 15, room), anchor="lm")
 
 
-# Cada panel dibuja relativo a su box (x0, y0, x1, y1); el contenido empieza en x0 + 20.
+# Each panel draws relative to its box (x0, y0, x1, y1); content starts at x0 + 20.
 def clima_temp(s):
     temp = f"{s.forecast.temp}°" if s.forecast else "--°"
     return temp, fitted(temp, 104, 150, "bold")
 
 
-def clima_neon(g, box, s):  # la temperatura lleva halo
+def clima_neon(g, box, s):  # the temperature glows
     temp, f = clima_temp(s)
     g.text((box[0] + 20, box[1] + 86), temp, fill=255, font=f, anchor="lm")
 
@@ -311,21 +314,20 @@ def clima(img, box, s, tema):
 
 def cine(img, box, s, tema):
     x0, y0, x1, y1 = box
-    pw, ph = x1 - x0 - 32, y1 - y0 - 56
-    if s.film and s.film.poster:
-        img.paste(tema.photo(crop_fill(s.film.poster, pw, ph)), (x0 + 16, y0 + 18))
+    pw, ph, p = x1 - x0 - 32, y1 - y0 - 56, s.poster
+    if p and p.image:
+        img.paste(tema.photo(crop_fill(p.image, pw, ph)), (x0 + 16, y0 + 18))
     d = ImageDraw.Draw(img)
     d.rectangle((x0 + 16, y0 + 18, x0 + 16 + pw, y0 + 18 + ph), outline=255)
-    caption = " · ".join(x for x in (s.film.title, s.film.year) if x) if s.film else ""
-    caption = caption or "SIN PELÍCULA"
+    caption = " · ".join(x for x in (p.title, p.subtitle) if x) if p else "SIN DATOS"
     d.text(((x0 + x1) // 2, y1 - 19), caption, fill=255, font=fitted(caption, 15, x1 - x0 - 28, "bold"), anchor="mm")
 
 
-CART = "🛒"  # DejaVu no lo tiene: se dibuja (el ❄ del congelador sí está en la fuente)
+CART = "🛒"  # DejaVu lacks it, so it's drawn (the freezer's ❄ is in the font)
 
 
 def cart(d, x, y):
-    """Carrito de 20 px, centrado en vertical en y."""
+    """20 px cart, vertically centred on y."""
     d.line([(x, y - 8), (x + 4, y - 8), (x + 7, y + 3), (x + 18, y + 3)], fill=255, width=2)
     d.polygon([(x + 5, y - 5), (x + 20, y - 5), (x + 18, y + 1), (x + 6, y + 1)], fill=255)
     for wx in (x + 8, x + 16):
@@ -333,7 +335,7 @@ def cart(d, x, y):
 
 
 def tareas(img, box, s, tema):
-    """Las sin fecha desde arriba; las fechadas pegadas al fondo, con su fecha a la derecha."""
+    """Undated tasks from the top; dated ones stuck to the bottom, with their date on the right."""
     x0, y0, x1, y1 = box
     d, f_task, f_due = ImageDraw.Draw(img), font(21), font(16)
     tasks = s.tasks or [Task(0, "(sin tareas)")]
@@ -361,7 +363,7 @@ def tareas(img, box, s, tema):
     undated = [t for t in tasks if not t.date]
     dated = [t for t in tasks if t.date]
     height = sum(27 * len(lines_of_task(t.text, t.date)[2]) + 8 for t in dated)
-    bottom = max(y0 + 26, y1 - 12 - height)  # donde empiezan las fechadas
+    bottom = max(y0 + 26, y1 - 12 - height)  # where the dated ones start
     y = y0 + 26
     for i, t in enumerate(undated, 1):
         y = draw(i, t.text, t.date, y, bottom)
@@ -370,23 +372,19 @@ def tareas(img, box, s, tema):
         y = draw(i, t.text, t.date, y, y1)
 
 
-def stars(n):
-    return f"{n / 1000:.1f}k".replace(".0k", "k") if n >= 1000 else str(n)
-
-
 def tech(img, box, s, tema):
     x0, y0, x1, y1 = box
-    d, t, left, right = ImageDraw.Draw(img), s.tech, x0 + 20, x1 - 16
+    d, t, left, right = ImageDraw.Draw(img), s.text_card, x0 + 20, x1 - 16
     if not t:
-        d.text((left, y0 + 34), "SIN PROYECTOS TECH", fill=150, font=font(15), anchor="lm")
+        d.text((left, y0 + 34), "SIN DATOS", fill=150, font=font(15), anchor="lm")
         return
-    meta = " · ".join(x for x in (f"★ {stars(t.stars)}" if t.stars is not None else "", t.lang, t.kind) if x)
+    meta = t.subtitle
     d.text((right, y0 + 32), meta, fill=150, font=font(14), anchor="rm")
     room = right - d.textlength(meta, font=font(14)) - 12 - left
-    d.text((left, y0 + 32), t.name, fill=255, font=fitted(t.name, 20, room, "bold"), anchor="lm")
+    d.text((left, y0 + 32), t.title, fill=255, font=fitted(t.title, 20, room, "bold"), anchor="lm")
     f = font(15)
-    lines = wrap(d, t.about, f, right - left)
-    if len(lines) > 2:  # dos líneas como mucho, con puntos suspensivos
+    lines = wrap(d, t.text, f, right - left)
+    if len(lines) > 2:  # two lines at most, with an ellipsis
         lines = lines[:2]
         while d.textlength(lines[1] + "…", font=f) > right - left:
             lines[1] = lines[1][:-1]
@@ -411,15 +409,15 @@ def cuenta(img, box, s, tema):
     d.text((x1 - 16, y), f"{COUNTDOWN:%d·%m·%Y}", fill=150, font=font(14), anchor="rm")
 
 
-KINDLE_TASKS = 6  # las que caben en la tarjeta TAREAS; el resto va a Board.overflow
+KINDLE_TASKS = 6  # how many fit on the TAREAS card; the rest go to Board.overflow
 
-# La única fuente de layout: mover un panel = cambiar su box.
-PANELS = [  # (box, pestaña, dibujo, parte con halo)
-    ((24, 74, 336, 326), f"CLIMA · {WEATHER_CITY.upper()}" if WEATHER_CITY else "CLIMA", clima, clima_neon),  # caben 2 horas de lluvia
+# The single source of layout: moving a panel = changing its box.
+PANELS = [  # (box, tab, draw, glowing part)
+    ((24, 74, 336, 326), f"CLIMA · {WEATHER_CITY.upper()}" if WEATHER_CITY else "CLIMA", clima, clima_neon),  # fits 2 rainy hours
     ((24, 346, 336, 400), COUNTDOWN_LABEL, cuenta, None),
-    ((352, 74, 576, 400), "CINE", cine, None),
+    ((352, 74, 576, 400), POSTER_LABEL, cine, None),
     ((24, 420, 576, 650), "TAREAS", tareas, None),
-    ((24, 668, 576, 776), "TECH", tech, None),
+    ((24, 668, 576, 776), TEXT_LABEL, tech, None),
 ]
 
 
@@ -427,18 +425,18 @@ def render(s, tema):
     now = s.now
     img = Image.new("L", (W, H), 0)
     d = ImageDraw.Draw(img)
-    for x in range(0, W, 20):  # cuadrícula de fondo
+    for x in range(0, W, 20):  # background grid
         d.line((x, 0, x, H), fill=30, width=3)
     for y in range(0, H, 20):
         d.line((0, y, W, y), fill=30, width=3)
-    d.rectangle((0, 0, W, 60), fill=0)  # cabecera sin cuadrícula, hasta la línea
+    d.rectangle((0, 0, W, 60), fill=0)  # header without grid, down to the line
     for box, *_ in PANELS:
         d.polygon(chamfer(box), fill=0)
 
     day = f"{DAYS[now.weekday()][:3]} {now.day:02d} {MONTHS[now.month - 1][:3]}".upper()
     f_day = font(30, "bold")
 
-    def neon(g):  # todo lo que lleva halo
+    def neon(g):  # everything that glows
         g.text((44, 36), TITLE, fill=255, font=font(13), anchor="lm")
         g.text((576, 52), day, fill=255, font=f_day, anchor="rs")
         g.line((24, 60, 576, 60), fill=255, width=2)
@@ -447,22 +445,22 @@ def render(s, tema):
             if glow_part:
                 glow_part(g, box, s)
     img = tema.halo(img, neon)
-    # hora del render, discreta y sin halo: indica cuándo se repintó por última vez
+    # render time, subtle and without glow: shows when it was last repainted
     ImageDraw.Draw(img).text((576 - f_day.getlength(day) - 12, 52),
                              f"{now:%H:%M}" + (f" · {s.bat}%" if s.bat is not None else ""),
                              fill=150, font=font(14), anchor="rs")
-    logo(img, 24, 29, 14)  # sin halo, como pide logo/GUIA.md
+    logo(img, 24, 29, 14)  # no glow, as logo/GUIA.md asks
 
-    order = sorted(PANELS, key=lambda p: (p[0][1], p[0][0]))  # numeradas en orden de lectura: arriba-abajo, izq-der
+    order = sorted(PANELS, key=lambda p: (p[0][1], p[0][0]))  # numbered in reading order: top to bottom, left to right
     for box, label, draw, _ in PANELS:
         tab(ImageDraw.Draw(img), box[0] + 16, box[1] - 10, f"{order.index((box, label, draw, _)) + 1:02d} // {label}")
         draw(img, box, s, tema)
     return tema.finish(img)
 
 
-# ---------- batería ----------
+# ---------- battery ----------
 def battery(q):
-    """El Kindle manda ?bat=56: el % para la cabecera. Si falta o no es un % válido, None."""
+    """The Kindle sends ?bat=56: the % for the header. None if missing or not a valid %."""
     try:
         bat = int(q["bat"][0])
     except (KeyError, ValueError):
@@ -487,17 +485,17 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/dashboard.png":
             return self.dashboard(parse_qs(query))
         if path == "/api/tasks":
-            board = TASKS.board(date.today(), KINDLE_TASKS)  # el reloj del servidor decide qué toca
+            board = TASKS.board(date.today(), KINDLE_TASKS)  # the server's clock decides what's due
             return self.json(200, {k: [asdict(t) for t in v] for k, v in vars(board).items()})
         f = WEB / ("index.html" if path == "/" else path.lstrip("/"))
-        if f.parent == WEB and f.suffix in STATIC and f.is_file():  # solo ficheros sueltos de web/
+        if f.parent == WEB and f.suffix in STATIC and f.is_file():  # only top-level files of web/
             return self.send(200, f.read_bytes(), STATIC[f.suffix])
         self.send_error(404)
 
     def do_POST(self):
         if self.path != "/api/tasks":
             return self.send_error(404)
-        # exigir JSON obliga al navegador a hacer preflight CORS: otra web no puede añadir tareas por detrás
+        # requiring JSON forces a CORS preflight: another website can't add tasks behind your back
         if not self.headers.get("Content-Type", "").startswith("application/json"):
             return self.json(415, {"error": "se espera JSON"})
         try:
