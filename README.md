@@ -11,13 +11,6 @@ Turns a jailbroken Kindle 4 into a wall panel with the weather, a to-do list, a 
 
 ## How it works
 
-```
-server (any always-on machine)            Kindle (KUAL extension)
-  dashboard/server.py  ──── HTTP ────▶     run.sh downloads /dashboard.png
-  renders the PNG                          and paints it with eips
-  serves the tasks page for your phone     sends its battery level in the URL
-```
-
 | Card | Source |
 |---|---|
 | Weather | [Open-Meteo](https://open-meteo.com) (free, no key): temperature, max/min, chance of rain and the hours with rain expected |
