@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Sirve /dashboard.png (600×800, grises) para el Kindle, estilo HUD/terminal.
-Paneles: tiempo en A Coruña (Open-Meteo), una película y un proyecto tech al azar de digital-garden
-(garden.py) y tareas (SQLite, tasks.py).
+Paneles: tiempo (Open-Meteo), cuenta atrás, una película y un proyecto tech al azar de digital-garden
+(garden.py) y tareas (SQLite, tasks.py). Toda la configuración sale de .env (ver .env.example).
 Uso: python3 dashboard/server.py [puerto]       -> servidor (8000 por defecto)
      python3 dashboard/server.py --once out.png    -> renderiza una vez (prueba)
 En / sirve web/ (gestor de tareas para el móvil) y la API /api/tasks (GET, POST {"text"}, DELETE /<id>).
@@ -15,6 +15,7 @@ import math
 import os
 import sys
 import time
+import urllib.parse
 import urllib.request
 from dataclasses import asdict, dataclass
 from datetime import date, datetime
@@ -25,21 +26,39 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
 from garden import Film, Garden, Tech
 from tasks import Task, Tasks
 
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def load_env(path):
+    """KEY=valor de .env al entorno, sin pisar lo que ya venga de fuera (Docker ya lo pasa con env_file)."""
+    if path.exists():
+        for line in path.read_text().splitlines():
+            key, eq, value = line.strip().partition("=")
+            if eq and key and not key.startswith("#"):
+                os.environ.setdefault(key.strip(), value.strip().strip("\"'"))
+    time.tzset()  # por si .env trae TZ
+
+
+load_env(ROOT / ".env")
 W, H = 600, 800  # Kindle 4
-DATA = Path(__file__).resolve().parent.parent / "data"  # contenido compartido con el frontend
-TITLE = "CASA//ARCO"
-COUNTDOWN = date(2027, 2, 28)  # C21k
+DATA = ROOT / "data"  # contenido compartido con el frontend
+TITLE = os.environ.get("TITLE", "CASA//ARCO")
+WEATHER_CITY = os.environ.get("WEATHER_CITY", "")  # sin ciudad: sin tiempo
+# fecha inválida = error al arrancar, mejor que una cuenta atrás mal en la pared
+COUNTDOWN = date.fromisoformat(os.environ["COUNTDOWN_DATE"]) if os.environ.get("COUNTDOWN_DATE") else None
+COUNTDOWN_LABEL = os.environ.get("COUNTDOWN_LABEL", "CUENTA ATRÁS")
 BATTERY_LOG = DATA / "battery.csv"
 TASKS = Tasks(DATA / "tasks.db")
-WEB = Path(__file__).resolve().parent.parent / "web"  # frontend del móvil, servido en /
+WEB = ROOT / "web"  # frontend del móvil, servido en /
 STATIC = {".html": "text/html; charset=utf-8", ".webmanifest": "application/manifest+json",
           ".png": "image/png", ".svg": "image/svg+xml"}
+GEOCODE_URL = "https://geocoding-api.open-meteo.com/v1/search?count=1&language=es&name="
 WEATHER_URL = (
-    "https://api.open-meteo.com/v1/forecast?latitude=43.3623&longitude=-8.4115"
+    "https://api.open-meteo.com/v1/forecast?latitude={latitude}&longitude={longitude}"
     "&current=temperature_2m,weather_code"
     "&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max"
     "&hourly=precipitation,precipitation_probability"
-    "&timezone=Europe%2FMadrid&forecast_days=1"
+    "&timezone={timezone}&forecast_days=1"
 )
 WEATHER_TTL = 15 * 60
 THEME = os.environ.get("THEME", "light")  # "dark": versión oscura con halo de neón
@@ -130,15 +149,30 @@ def parse_forecast(data, now):
                     day["precipitation_probability_max"][0] or 0, rain_hours(data["hourly"], now))
 
 
-_weather = {"at": 0, "data": None}
+_weather = {"at": 0, "data": None, "place": None}
+
+
+def get_json(url):
+    with urllib.request.urlopen(url, timeout=5) as r:
+        return json.load(r)
+
+
+def weather_url(place):
+    """place: el primer resultado del geocoding de Open-Meteo (latitude, longitude, timezone)."""
+    return WEATHER_URL.format(latitude=place["latitude"], longitude=place["longitude"],
+                              timezone=urllib.parse.quote(place.get("timezone") or "auto", safe=""))
 
 
 def forecast(now):
-    """Cachea WEATHER_TTL; si falla, usa el último dato bueno (o None)."""
-    if time.time() - _weather["at"] > WEATHER_TTL:
+    """Cachea WEATHER_TTL; si falla, usa el último dato bueno (o None). La ciudad se geolocaliza una vez."""
+    if WEATHER_CITY and time.time() - _weather["at"] > WEATHER_TTL:
         try:
-            with urllib.request.urlopen(WEATHER_URL, timeout=5) as r:
-                _weather["data"] = json.load(r)
+            if not _weather["place"]:
+                found = get_json(GEOCODE_URL + urllib.parse.quote(WEATHER_CITY)).get("results")
+                if not found:
+                    raise ValueError(f"ciudad no encontrada: {WEATHER_CITY}")
+                _weather["place"] = found[0]
+            _weather["data"] = get_json(weather_url(_weather["place"]))
             _weather["at"] = time.time()
         except Exception as e:
             print("tiempo no disponible:", e, file=sys.stderr)
@@ -368,7 +402,11 @@ def days_left(today):
 
 def cuenta(img, box, s, tema):
     x0, y0, x1, y1 = box
-    d, n, y = ImageDraw.Draw(img), days_left(s.now.date()), (y0 + y1) // 2 + 5
+    d, y = ImageDraw.Draw(img), (y0 + y1) // 2 + 5
+    if not COUNTDOWN:
+        d.text((x0 + 20, y), "SIN FECHA (COUNTDOWN_DATE)", fill=150, font=font(15), anchor="lm")
+        return
+    n = days_left(s.now.date())
     big = "¡HOY!" if n == 0 else "HECHO" if n < 0 else f"{n} DÍA" + ("S" if n != 1 else "")
     d.text((x0 + 20, y), big, fill=255, font=font(26, "bold"), anchor="lm")
     d.text((x1 - 16, y), f"{COUNTDOWN:%d·%m·%Y}", fill=150, font=font(14), anchor="rm")
@@ -378,8 +416,8 @@ KINDLE_TASKS = 6  # las que caben en la tarjeta TAREAS; el resto va a Board.over
 
 # La única fuente de layout: mover un panel = cambiar su box.
 PANELS = [  # (box, pestaña, dibujo, parte con halo)
-    ((24, 74, 336, 326), "CLIMA · A CORUÑA", clima, clima_neon),  # caben 2 horas de lluvia
-    ((24, 346, 336, 400), "C21k", cuenta, None),
+    ((24, 74, 336, 326), f"CLIMA · {WEATHER_CITY.upper()}" if WEATHER_CITY else "CLIMA", clima, clima_neon),  # caben 2 horas de lluvia
+    ((24, 346, 336, 400), COUNTDOWN_LABEL, cuenta, None),
     ((352, 74, 576, 400), "CINE", cine, None),
     ((24, 420, 576, 650), "TAREAS", tareas, None),
     ((24, 668, 576, 776), "TECH", tech, None),

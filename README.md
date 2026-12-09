@@ -36,18 +36,25 @@ The on-screen text is in Spanish (days, months, labels).
 
 ## 1. Configure
 
-Edit these before the first run. They're plain constants, so it's one line each:
+All settings live in one file, `.env`. Copy the example and edit it:
 
-| What | Where |
+```bash
+cp .env.example .env
+```
+
+| Setting | What it does |
 |---|---|
-| Weather location | `latitude`, `longitude` and `timezone` in `WEATHER_URL`, `dashboard/server.py` |
-| Weather card title (`CLIMA · A CORUÑA`) | `PANELS`, `dashboard/server.py` |
-| Countdown date and its title (`C21k`) | `COUNTDOWN` and `PANELS`, `dashboard/server.py` |
-| Header title (`CASA//ARCO`) | `TITLE`, `dashboard/server.py` (the phone page's title is in `web/index.html`) |
-| Server timezone | `TZ` in `Dockerfile` (any [tz database name](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones)) |
-| Light or dark theme | `THEME=light` or `THEME=dark` (neon glow) in `compose.yaml` or the environment |
+| `WEATHER_CITY` | City for the weather card, any name [Open-Meteo](https://open-meteo.com/en/docs/geocoding-api) can find. It also titles the card. Empty: no weather |
+| `COUNTDOWN_DATE` | Target date of the countdown card (`YYYY-MM-DD`). Empty: the card asks for one |
+| `COUNTDOWN_LABEL` | Title of the countdown card |
+| `TITLE` | Header title |
+| `TZ` | Server timezone ([tz database name](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones)): dates, times and what counts as "today" for tasks |
+| `THEME` | `light`, or `dark` (neon glow) |
+| `GARDEN_URL`, `GARDEN_TOKEN`, `VAULT` | Optional Film and Tech cards, see [below](#film-and-tech-cards-optional) |
 
-`PANELS` is the only source of layout: each card draws inside its box, so moving or resizing one means changing its box.
+`.env` is ignored by git, so your settings and tokens stay local. Docker Compose passes it to the container, and `server.py` reads it too when run without Docker. Restart the server after changing it.
+
+The Kindle has two settings of its own, in `run.sh` (see step 3). The layout is in `PANELS`, `dashboard/server.py`: each card draws inside its box, so moving or resizing one means changing its box.
 
 ## 2. Run the server
 
@@ -59,12 +66,12 @@ docker compose up -d --build
 
 The page and the image are then on port 80 of that machine. The build runs the test suite and stops if it fails. Tasks and the battery log are kept in `./data`, which survives rebuilds.
 
-For settings that only apply to your machine (extra volumes, networks, environment), create a `compose.override.yaml` next to `compose.yaml`: Docker Compose merges it automatically, and it's ignored by git. Secrets go in `.env` (also ignored).
+For Docker settings that only apply to your machine (extra volumes or networks, such as the folder with the posters), create a `compose.override.yaml` next to `compose.yaml`: Docker Compose merges it automatically, and it's ignored by git.
 
 To update a remote server from your computer, copy the code and rebuild:
 
 ```bash
-rsync -a --exclude __pycache__ --exclude .DS_Store Dockerfile compose.yaml .dockerignore dashboard web <user>@<server>:~/kindle-dashboard/
+rsync -a --exclude __pycache__ --exclude .DS_Store Dockerfile compose.yaml .dockerignore .env dashboard web <user>@<server>:~/kindle-dashboard/
 ```
 
 ```bash
@@ -130,12 +137,12 @@ API: `GET /api/tasks` returns `{"shown", "overflow", "later"}` already sorted; `
 
 ## Film and Tech cards (optional)
 
-These cards read from a personal knowledge-base API ([digital-garden](GLOSSARY.md), in this setup). To use your own, set:
+These cards read from a personal knowledge-base API ([digital-garden](GLOSSARY.md), in this setup). To use your own, set in `.env`:
 
 | Variable | Meaning |
 |---|---|
 | `GARDEN_URL` | Base URL of the API |
-| `GARDEN_TOKEN` | Sent as `Authorization: Bearer <token>` (put it in `.env`) |
+| `GARDEN_TOKEN` | Sent as `Authorization: Bearer <token>` |
 | `VAULT` | Folder where poster images live (default `/vault`; mount it read-only in `compose.override.yaml`) |
 
 The API needs two endpoints that return one random item each:

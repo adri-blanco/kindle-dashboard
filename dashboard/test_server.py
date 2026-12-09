@@ -11,6 +11,7 @@ import server as s
 from garden import Film, Garden, Tech
 from tasks import Task, Tasks
 
+s.COUNTDOWN = date(2027, 2, 28)  # las pruebas no dependen de .env
 NOW = datetime(2026, 12, 8, 15, 42)
 OPEN_METEO = {  # recorte de una respuesta real de Open-Meteo
     "current": {"temperature_2m": 14.6, "weather_code": 2},
@@ -39,7 +40,9 @@ def test_render_is_pure_and_handles_gaps():
         a, b = s.render(snap(), tema), s.render(snap(), tema)
         assert a.size == (s.W, s.H) and a.mode == "L" and a.tobytes() == b.tobytes()
     empty = snap(forecast=None, film=None, tasks=[], tech=None, bat=None)
+    s.COUNTDOWN = None  # sin fecha configurada
     assert s.render(empty, s.Tema(True)).size == (s.W, s.H)
+    s.COUNTDOWN = date(2027, 2, 28)
 
 
 def test_battery_report():
@@ -126,6 +129,18 @@ def test_api():
         assert call("GET", "/site.webmanifest")[0] == 200
     finally:
         srv.shutdown()
+
+
+def test_config():
+    d = Path(tempfile.mkdtemp())
+    (d / ".env").write_text('# comentario\nKD_CITY="A Coruña"\nKD_EMPTY=\nKD_KEEP=de .env\nsin igual\n')
+    s.os.environ["KD_KEEP"] = "de fuera"
+    s.load_env(d / ".env")
+    assert (s.os.environ["KD_CITY"], s.os.environ["KD_EMPTY"], s.os.environ["KD_KEEP"]) == ("A Coruña", "", "de fuera")
+    s.load_env(d / "no-existe")
+    url = s.weather_url({"latitude": 43.37, "longitude": -8.4, "timezone": "Europe/Madrid"})
+    assert "latitude=43.37&longitude=-8.4" in url and "timezone=Europe%2FMadrid" in url
+    assert "timezone=auto" in s.weather_url({"latitude": 0, "longitude": 0})
 
 
 def test_countdown():
