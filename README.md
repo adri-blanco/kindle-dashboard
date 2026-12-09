@@ -1,13 +1,18 @@
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="logo/lockups/kindle-dashboard-horizontal-white.svg">
-  <img src="logo/kindle-dashboard-horizontal.svg" alt="Kindle Dashboard" width="320">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/adri-blanco/kindle-dashboard/main/logo/lockups/kindle-dashboard-horizontal-white.svg">
+  <img src="https://raw.githubusercontent.com/adri-blanco/kindle-dashboard/main/logo/kindle-dashboard-horizontal.svg" alt="Kindle Dashboard" width="320">
 </picture>
 
 # CASA//ARCO — a wall dashboard for an old Kindle
 
 Turns a jailbroken Kindle 4 into a wall panel with the weather, a to-do list, a countdown and two cards fed by any API you like (a film reminder or motivational notes, for example). The Kindle does almost nothing: it downloads a 600×800 greyscale PNG from a small server on your network and paints it with `eips`. With the daily mode, a charge lasts weeks.
 
-![Dashboard](docs/screenshot.png)
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/adri-blanco/kindle-dashboard/main/docs/screenshot-dark.png">
+    <img src="https://raw.githubusercontent.com/adri-blanco/kindle-dashboard/main/docs/screenshot.png" alt="Dashboard">
+  </picture>
+</p>
 
 ## How it works
 
