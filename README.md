@@ -57,7 +57,7 @@ The Kindle has two settings of its own, in `run.sh` (see step 3). The layout is 
 docker compose up -d --build
 ```
 
-The page and the image are then on port 80 of that machine. The build runs the test suite and stops if it fails. Tasks and the battery log are kept in `./data`, which survives rebuilds.
+The page and the image are then on port 80 of that machine. The build runs the test suite and stops if it fails. Tasks are kept in `./data`, which survives rebuilds.
 
 For Docker settings that only apply to your machine (extra volumes or networks, such as the folder with the posters), create a `compose.override.yaml` next to `compose.yaml`: Docker Compose merges it automatically, and it's ignored by git.
 
@@ -159,10 +159,6 @@ The first command runs the tests, which need no internet. The second renders one
 
 `snapshot()` gathers all the data (weather, time, tasks, digital-garden) and `render(snapshot, theme)` is a pure function, so the whole image can be tested without a network. The project's terms are in [`GLOSSARY.md`](GLOSSARY.md) and design decisions in [`docs/adr/`](docs/adr/).
 
-## Battery log
-
-Each download sends `?bat=…&mv=…&ma=…&mode=…`. The server shows the percentage in the header and appends the reading to `data/battery.csv`, handy for comparing modes.
-
 ## Known limitations
 
 - The server must be reachable at 00:01. If it isn't, the Kindle retries for a few minutes, keeps the previous image and tries again the next night.
@@ -177,7 +173,7 @@ Each download sends `?bat=…&mv=…&ma=…&mode=…`. The server shows the perc
 | `dashboard/` | Server: image and API (`server.py`), tasks (`tasks.py`), Film and Tech source (`garden.py`), tests (`test_server.py`) |
 | `web/` | Tasks page for the phone, with its manifest and icons |
 | `kindle/dashboard/` | KUAL extension (`run.sh`, `menu.json`, `config.xml`) |
-| `data/` | Created at runtime: `tasks.db` and `battery.csv`. Not in git |
+| `data/` | Created at runtime: `tasks.db`. Not in git |
 | `logo/` | Logo files and usage guide ([`logo/GUIA.md`](logo/GUIA.md)) |
 | `docs/` | README screenshot and design decisions (`adr/`) |
 | `GLOSSARY.md` | The project's terms |

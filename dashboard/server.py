@@ -47,7 +47,6 @@ WEATHER_CITY = os.environ.get("WEATHER_CITY", "")  # sin ciudad: sin tiempo
 # fecha inválida = error al arrancar, mejor que una cuenta atrás mal en la pared
 COUNTDOWN = date.fromisoformat(os.environ["COUNTDOWN_DATE"]) if os.environ.get("COUNTDOWN_DATE") else None
 COUNTDOWN_LABEL = os.environ.get("COUNTDOWN_LABEL", "CUENTA ATRÁS")
-BATTERY_LOG = DATA / "battery.csv"
 TASKS = Tasks(DATA / "tasks.db")
 WEB = ROOT / "web"  # frontend del móvil, servido en /
 STATIC = {".html": "text/html; charset=utf-8", ".webmanifest": "application/manifest+json",
@@ -462,31 +461,13 @@ def render(s, tema):
 
 
 # ---------- batería ----------
-@dataclass(frozen=True)
-class BatteryReport:
-    bat: int
-    mv: int
-    ma: int
-    mode: str
-
-
-def battery_report(q):
-    """El Kindle manda ?bat=56&mv=3865&ma=-16&mode=awake. Sin bat, mv y ma enteros -> None."""
+def battery(q):
+    """El Kindle manda ?bat=56: el % para la cabecera. Si falta o no es un % válido, None."""
     try:
-        bat, mv, ma = (int(q[k][0]) for k in ("bat", "mv", "ma"))
+        bat = int(q["bat"][0])
     except (KeyError, ValueError):
         return None
-    mode = "".join(c for c in q.get("mode", ["?"])[0] if c.isalnum())[:10]
-    return BatteryReport(bat, mv, ma, mode)
-
-
-def log_battery(r):
-    BATTERY_LOG.parent.mkdir(parents=True, exist_ok=True)  # en un clon nuevo data/ no existe
-    new = not BATTERY_LOG.exists()
-    with BATTERY_LOG.open("a") as fh:
-        if new:
-            fh.write("time,bat,mv,ma,mode\n")
-        fh.write(f"{datetime.now():%Y-%m-%d %H:%M:%S},{r.bat},{r.mv},{r.ma},{r.mode}\n")
+    return bat if 0 <= bat <= 100 else None
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -540,12 +521,9 @@ class Handler(BaseHTTPRequestHandler):
         self.json(404, {"error": "no existe"})
 
     def dashboard(self, q):
-        report = battery_report(q)
-        if report:
-            log_battery(report)
         tema = Tema(q.get("theme", [THEME])[0] == "light")
         buf = io.BytesIO()
-        render(snapshot(report and report.bat), tema).save(buf, "PNG")
+        render(snapshot(battery(q)), tema).save(buf, "PNG")
         self.send(200, buf.getvalue(), "image/png")
 
 

@@ -8,4 +8,4 @@ services:
       - path: .env  # all settings: copy .env.example to .env
         required: false
     volumes:
-      - ./data:/app/data  # tasks and battery log survive rebuilds
+      - ./data:/app/data  # tasks survive rebuilds

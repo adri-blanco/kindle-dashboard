@@ -18,14 +18,14 @@ KEYDEV=/dev/input/event1  # fiveway del Kindle 4
 KEY_OK=194                # botón central
 IMG=/tmp/dashboard.png
 
-# URL + batería (%, mV, mA) para que el servidor la registre en battery.csv
+# URL + % de batería, que el servidor pinta en la cabecera
 url() {
-	echo "$URL?bat=$(lipc-get-prop com.lab126.powerd battLevel)&mv=$(gasgauge-info -v | tr -dc 0-9)&ma=$(gasgauge-info -l | tr -dc 0-9-)&mode=$1"
+	echo "$URL?bat=$(lipc-get-prop com.lab126.powerd battLevel)"
 }
 
 log() { echo "$(date '+%F %T') $*" >> $LOG; }
 
-# Descarga y pinta si cambió ($1 = modo para el registro de batería; $2 = force para pintar siempre)
+# Descarga y pinta si cambió ($1 = modo: nombre del fichero temporal; $2 = force para pintar siempre)
 # Devuelve error solo si falla la descarga.
 fetch_paint() {
 	new=$IMG.$1  # uno por modo: el botón y el bucle pueden descargar a la vez

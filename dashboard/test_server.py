@@ -45,11 +45,10 @@ def test_render_is_pure_and_handles_gaps():
     s.COUNTDOWN = date(2027, 2, 28)
 
 
-def test_battery_report():
+def test_battery():
     q = {"bat": ["56"], "mv": ["3865"], "ma": ["-16"], "mode": ["awa;ke"]}
-    assert s.battery_report(q) == s.BatteryReport(56, 3865, -16, "awake")
-    assert s.battery_report({"bat": ["56"]}) is None
-    assert s.battery_report({**q, "mv": [""]}) is None
+    assert s.battery(q) == 56 and s.battery({"bat": ["56"]}) == 56
+    assert s.battery({}) is None and s.battery({"bat": [""]}) is None and s.battery({"bat": ["120"]}) is None
 
 
 def test_tasks_store():
